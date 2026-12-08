@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-router"
+version = "0.1.0"
+description = "Send each LLM request to the cheapest model that can handle it."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Aditya Raj Singh" }]
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.6",
+    "pyyaml>=6.0",
+]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.15", "mypy>=1.10", "pre-commit>=3.5", "types-PyYAML"]
+
+[project.urls]
+Repository = "https://github.com/adityarajsingh1/llm-router"
+
+# providers in other packages register here, e.g.
+#   [project.entry-points."llm_router.providers"]
+#   my_provider = "my_package.module:MyProvider"
+
+[tool.setuptools.packages.find]
+include = ["llm_router*"]
+
+[tool.setuptools.package-data]
+llm_router = ["py.typed", "data/*.yaml"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

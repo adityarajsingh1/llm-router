@@ -1,0 +1,28 @@
+# An example catalog for trying the router out. It uses the fake provider, so nothing here calls a
+# real API, and the prices and quality tiers are made up to give three clearly different models:
+# they are NOT the prices or abilities of any real model. Copy this file, point it at your own
+# providers and models, and put in their current prices from the providers' pricing pages.
+
+models:
+  - name: small
+    provider: fake
+    input_cost: 0.10
+    output_cost: 0.40
+    context_window: 32000
+    quality: 2
+    strengths: {extraction: 3, translation: 3, math: 1, reasoning: 1}
+
+  - name: medium
+    provider: fake
+    input_cost: 1.00
+    output_cost: 4.00
+    context_window: 128000
+    quality: 3
+    strengths: {code: 4, writing: 4}
+
+  - name: large
+    provider: fake
+    input_cost: 5.00
+    output_cost: 20.00
+    context_window: 200000
+    quality: 5
