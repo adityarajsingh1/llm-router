@@ -33,10 +33,10 @@ The example catalog in [llm_router/data/models.yaml](llm_router/data/models.yaml
 ```python
 from llm_router import load_catalog
 
-catalog = load_catalog()                    # or load_catalog("my-models.yaml")
+catalog = load_catalog()  # or load_catalog("my-models.yaml")
 catalog.cheapest("code", min_quality=4).name
 # 'medium'
-catalog.cheapest("chat", input_tokens=50_000).name   # too long for small's 32k window
+catalog.cheapest("chat", input_tokens=50_000).name  # too long for small's 32k window
 # 'medium'
 [m.name for m in catalog.candidates("math", min_quality=3)]
 # ['medium', 'large']
@@ -51,6 +51,7 @@ A provider is anything with a `name` and an async `complete(request) -> response
 ```python
 from llm_router.providers import ChatRequest, ChatResponse, register
 
+
 @register("my-provider")
 class MyProvider:
     name = "my-provider"
@@ -58,8 +59,7 @@ class MyProvider:
     def __init__(self, api_key: str) -> None:
         self.api_key = api_key
 
-    async def complete(self, request: ChatRequest) -> ChatResponse:
-        ...
+    async def complete(self, request: ChatRequest) -> ChatResponse: ...
 ```
 
 `get_provider("my-provider", api_key=...)` creates it, and the catalog refers to it by name. A provider in another package can register itself through the `llm_router.providers` entry point instead, without changing this repo. Failures are raised as `ProviderError`, with `retryable=True` for things like timeouts and rate limits, which is what escalation to another model will key on.
