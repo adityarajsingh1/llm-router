@@ -84,6 +84,28 @@ decision.classification  # task='math', difficulty=1, with the reasons
 
 The difficulty rules are plain functions from a request's features to an adjustment and a reason, so a new rule is a few lines (see `llm_router/rules.py`). The classifier as a whole can be swapped too: `Router(catalog, classifier=...)` takes any function from features to a classification, which is where a trained one will go.
 
+## The labelled prompts
+
+To measure the router, it needs requests with known answers. [datasets/prompts.jsonl](datasets/prompts.jsonl) has 140 that I wrote and labelled by hand: 20 for each task, at difficulties 1 to 5, including some in German, French, Russian, Japanese and Hindi.
+
+```bash
+llm-router dataset
+```
+
+```text
+task         d1  d2  d3  d4  d5  total
+chat          5   7   6   2   0     20
+code          3   5   5   4   3     20
+math          3   4   5   4   4     20
+reasoning     2   4   5   5   4     20
+writing       3   5   5   4   3     20
+extraction    3   5   6   4   2     20
+translation   3   4   6   4   3     20
+all          22  34  38  27  19    140
+```
+
+It checks the file too, and lists every problem with its line number. The labels are one person's judgement, which is the dataset's weakest point. [docs/dataset.md](docs/dataset.md) explains how I chose each task and difficulty and how to add prompts. More prompts from other people are the most useful contribution right now.
+
 ## Providers
 
 A provider is anything with a `name` and an async `complete(request) -> response`:

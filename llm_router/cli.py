@@ -9,7 +9,8 @@ from collections.abc import Sequence
 from dataclasses import asdict
 
 from llm_router import __version__
-from llm_router.catalog import CatalogError, load_catalog
+from llm_router.catalog import TASKS, CatalogError, load_catalog
+from llm_router.dataset import DEFAULT_PATH, DatasetError, load_dataset, summarize
 from llm_router.router import Router
 
 
@@ -37,6 +38,20 @@ def explain(args: argparse.Namespace) -> int:
     return 0
 
 
+def dataset(args: argparse.Namespace) -> int:
+    items = load_dataset(args.path)
+    s = summarize(items)
+    print(f"{args.path}: {s.total} prompts, all valid\n")
+    width = max(len(t) for t in TASKS)
+    print(f"{'task':<{width}}  " + "  ".join(f"d{d}" for d in range(1, 6)) + "  total")
+    for task in TASKS:
+        row = "  ".join(f"{s.grid[task][d]:>2}" for d in range(1, 6))
+        print(f"{task:<{width}}  {row}  {s.by_task[task]:>5}")
+    totals = "  ".join(f"{s.by_difficulty.get(d, 0):>2}" for d in range(1, 6))
+    print(f"{'all':<{width}}  {totals}  {s.total:>5}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="llm-router", description="Send each request to the cheapest model that can handle it."
@@ -51,10 +66,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="print the decision as JSON")
     p.set_defaults(func=explain)
 
+    p = sub.add_parser("dataset", help="check a labelled prompt file and count it by task and difficulty")
+    p.add_argument(
+        "path", nargs="?", default=str(DEFAULT_PATH), help="JSONL file (default: datasets/prompts.jsonl)"
+    )
+    p.set_defaults(func=dataset)
+
     args = parser.parse_args(argv)
     try:
         code: int = args.func(args)
-    except CatalogError as e:
+    except (CatalogError, DatasetError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     return code

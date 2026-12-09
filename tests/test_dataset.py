@@ -73,3 +73,22 @@ def test_summary_grid(tmp_path):
     assert s.by_task["chat"] == 2 and s.by_task["code"] == 0
     assert s.grid["chat"] == {1: 1, 2: 0, 3: 1, 4: 0, 5: 0}
     assert s.by_difficulty == {1: 2, 3: 1}
+
+
+def test_cli_counts_the_dataset(capsys):
+    from llm_router.cli import main
+
+    assert main(["dataset"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].endswith("prompts.jsonl: 140 prompts, all valid")
+    assert out[2].split() == ["task", "d1", "d2", "d3", "d4", "d5", "total"]
+    assert out[-1].split()[-1] == "140"
+
+
+def test_cli_reports_problems(tmp_path, capsys):
+    from llm_router.cli import main
+
+    path = write(tmp_path, rec(task="poetry"))
+    assert main(["dataset", str(path)]) == 2
+    assert "unknown task 'poetry'" in capsys.readouterr().err
+    assert main(["dataset", str(tmp_path / "missing.jsonl")]) == 2
