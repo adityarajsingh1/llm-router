@@ -4,13 +4,13 @@ Most apps send every request to their most expensive model, even "fix the typo i
 
 ## Status
 
-Early. What exists so far is the foundation the router will be built on:
+Early. What exists so far:
 
-- **A model catalog** in YAML: each model's provider, price, context window, and a quality tier per kind of task. The catalog can already answer "which models are good enough for this task and fit this request, cheapest first".
-- **A provider interface**: one async `complete()` method, so adding a provider is one small class.
-- **A fake provider** that runs in-process, for the tests and for trying things without API keys.
+- **A model catalog** in YAML: each model's provider, price, context window, and a quality tier per kind of task.
+- **A rule-based router** that works out what kind of task a request is and how hard it is, from the text alone, and picks the cheapest model good enough for it. `llm-router explain` shows every decision and the reasons for it.
+- **A provider interface**: one async `complete()` method, so adding a provider is one small class, plus a fake provider for tests and for trying things without API keys.
 
-There's no routing yet: nothing decides what kind of task a request is, and there are no real providers or proxy. Those come next, and I'll keep this section honest as they land.
+Not there yet: real providers, the proxy, falling back to a stronger model when a cheap one fails, and any measurement of how well the routing works. The rules are a baseline I wrote by hand; I haven't measured their accuracy yet, so don't read more into them than the examples below show.
 
 ## The catalog
 
@@ -43,6 +43,46 @@ catalog.cheapest("chat", input_tokens=50_000).name  # too long for small's 32k w
 ```
 
 Costs are compared on the request's own token counts when they're given, so a model with cheap input but expensive output loses on long answers. A catalog with a typo (an unknown task, a negative price, a misspelled key, two models with the same name) fails to load with a message naming the model and the field.
+
+## Routing
+
+The router decides in two steps, both from the request's text, with no model call:
+
+1. **What kind of task, and how hard.** It looks for code (code blocks, syntax, stack traces, programming terms), maths (arithmetic, equations, LaTeX, maths words), and keywords for translation, extraction, writing and reasoning. Code and maths evidence count double, so "write a function" is code rather than writing. Anything else is `chat`. Difficulty starts at 2 and goes up for long requests, for words asking for depth or rigour ("prove", "in detail", "production", "design a") and for text in a non-Latin script, where small models tend to be weaker. It goes down for very short requests and for "quick", "short", "one sentence". It's always between 1 and 5.
+2. **Which model.** The cheapest model in the catalog whose quality for that task is at least the difficulty, among the models whose context window fits the request. Costs are compared for this request's token counts (`max_tokens`, or 500 output tokens if it isn't set). If no model is good enough, it uses the strongest one and says so.
+
+```bash
+llm-router explain "Design a distributed rate limiter for a production API and explain the trade-offs in detail"
+```
+
+```text
+model: medium (about $0.00202 for ~23 input + 500 output tokens)
+task: code, difficulty 4 (confidence 0.67)
+why:
+  - code: programming words: 'API'
+  - also scored: reasoning (1)
+  - difficulty +2: asks for depth or rigour (design a, distributed, in detail, production)
+needs quality >= 4 for code:
+  small   quality 2  not good enough
+  medium  quality 4  $0.00202  <- picked
+  large   quality 5  $0.01012
+```
+
+That's with the example catalog, so the prices are the made-up ones. It also shows the rules' limits. You could argue this request is reasoning rather than code, and it was called code on the strength of one word, "API". The confidence (the winning task's share of the evidence) says as much. Low-confidence decisions are what escalation will look at later. `--json` prints the same decision for scripts, and `-` reads the prompt from stdin.
+
+From Python:
+
+```python
+from llm_router import load_catalog
+from llm_router.router import Router
+
+router = Router(load_catalog())
+decision = router.route("What is 17 * 23?")
+decision.model.name  # 'small'
+decision.classification  # task='math', difficulty=1, with the reasons
+```
+
+The difficulty rules are plain functions from a request's features to an adjustment and a reason, so a new rule is a few lines (see `llm_router/rules.py`). The classifier as a whole can be swapped too: `Router(catalog, classifier=...)` takes any function from features to a classification, which is where a trained one will go.
 
 ## Providers
 
