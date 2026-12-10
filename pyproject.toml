@@ -21,6 +21,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+# the trained router
+train = ["scikit-learn>=1.3", "numpy>=1.24", "scipy>=1.10"]
 dev = ["pytest>=8", "ruff>=0.15", "mypy>=1.10", "pre-commit>=3.5", "types-PyYAML"]
 
 [project.scripts]
@@ -52,3 +54,8 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[[tool.mypy.overrides]]
+# no type stubs for these
+module = ["sklearn.*", "scipy.*"]
+ignore_missing_imports = true

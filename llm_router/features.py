@@ -281,6 +281,8 @@ class Features:
     script: str
     # for each signal (code, math, a task keyword group, hard, easy): what it matched on
     evidence: dict[str, list[str]] = field(default_factory=dict)
+    # the last user message, for classifiers that look at the words themselves
+    text: str = field(default="", repr=False, compare=False)
 
     def count(self, signal: str) -> int:
         return len(self.evidence.get(signal, []))
@@ -331,4 +333,5 @@ def extract(messages: Sequence[Message] | str) -> Features:
         has_system=any(m.role == "system" for m in messages),
         script=script,
         evidence=evidence,
+        text=last,
     )

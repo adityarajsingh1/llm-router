@@ -11,7 +11,8 @@ from dataclasses import asdict
 from llm_router import __version__
 from llm_router.catalog import TASKS, CatalogError, load_catalog
 from llm_router.dataset import DEFAULT_PATH, DatasetError, load_dataset, summarize
-from llm_router.router import Router
+from llm_router.router import Classifier, Router
+from llm_router.rules import classify
 
 
 def explain(args: argparse.Namespace) -> int:
@@ -19,7 +20,7 @@ def explain(args: argparse.Namespace) -> int:
     if not text.strip():
         print("nothing to route: the prompt is empty", file=sys.stderr)
         return 2
-    decision = Router(load_catalog(args.catalog)).route(text, args.max_tokens)
+    decision = Router(load_catalog(args.catalog), _classifier(args.model)).route(text, args.max_tokens)
     if args.json:
         out = {
             "model": decision.model.name,
@@ -52,16 +53,42 @@ def dataset(args: argparse.Namespace) -> int:
     return 0
 
 
+def _classifier(path: str | None) -> Classifier:
+    if not path:
+        return classify
+    from llm_router.trained import TrainedClassifier
+
+    return TrainedClassifier.load(path)
+
+
 def evaluate_cmd(args: argparse.Namespace) -> int:
     from llm_router.evaluate import evaluate
-    from llm_router.rules import classify
 
-    report = evaluate(classify, load_dataset(args.dataset))
-    print("rules (no training, so measured on the whole dataset)")
-    print(report.summary())
+    items = load_dataset(args.dataset)
+    rules = evaluate(classify, items)
+    print("rules (nothing to train, so measured on every prompt)")
+    print(rules.summary())
     if args.confusion:
         print()
-        print(report.confusion_table())
+        print(rules.confusion_table())
+    if args.cv:
+        from llm_router.trained import cross_validate
+
+        print(f"\ntrained ({args.folds}-fold cross-validation, {args.repeats} shuffles)")
+        trained = cross_validate(items, args.folds, args.repeats)
+        print(trained.summary())
+        if args.confusion:
+            print()
+            print(trained.confusion_table())
+    return 0
+
+
+def train_cmd(args: argparse.Namespace) -> int:
+    from llm_router.trained import train
+
+    items = load_dataset(args.dataset)
+    train(items).save(args.out)
+    print(f"trained on {len(items)} prompts, saved to {args.out}")
     return 0
 
 
@@ -77,6 +104,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--catalog", help="model catalog YAML (default: the built-in example)")
     p.add_argument("--max-tokens", type=int, help="the answer's token limit, for the cost estimate")
     p.add_argument("--json", action="store_true", help="print the decision as JSON")
+    p.add_argument("--model", help="a trained router saved by `llm-router train` (default: the rules)")
     p.set_defaults(func=explain)
 
     p = sub.add_parser("dataset", help="check a labelled prompt file and count it by task and difficulty")
@@ -92,12 +120,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--dataset", default=str(DEFAULT_PATH), help="labelled JSONL (default: datasets/prompts.jsonl)"
     )
     p.add_argument("--confusion", action="store_true", help="also print the task confusion matrix")
+    p.add_argument("--cv", action="store_true", help="also cross-validate the trained router (needs [train])")
+    p.add_argument("--folds", type=int, default=5)
+    p.add_argument("--repeats", type=int, default=3, help="cross-validation shuffles (default 3)")
     p.set_defaults(func=evaluate_cmd)
+
+    p = sub.add_parser("train", help="train a router on labelled prompts (needs [train])")
+    p.add_argument("--dataset", default=str(DEFAULT_PATH))
+    p.add_argument("--out", default="router.pkl", help="where to save it (default: router.pkl)")
+    p.set_defaults(func=train_cmd)
 
     args = parser.parse_args(argv)
     try:
         code: int = args.func(args)
-    except (CatalogError, DatasetError, FileNotFoundError) as e:
+    except (CatalogError, DatasetError, FileNotFoundError, ImportError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     return code
