@@ -144,3 +144,21 @@ def test_custom_policies(catalog):
 def test_unknown_policy(catalog):
     with pytest.raises(ValueError, match="policies are balanced, quality, budget, fast"):
         router(catalog, policy="cheapest")
+
+
+def test_cli_options(capsys):
+    import json
+
+    from llm_router.cli import main
+
+    args = ["explain", "Write a haiku about rain", "--json"]
+    assert main([*args, "--policy", "quality"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["policy"] == "quality" and out["min_quality"] == out["difficulty"] + 1
+    assert main([*args, "--use-model", "large"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["model"] == "large" and out["notes"] == ["the request asked for large"]
+    assert main([*args, "--allow", "medium", "large", "--min-quality", "4"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == "medium"
+    assert main([*args, "--use-model", "huge"]) == 2
+    assert "no model called 'huge'" in capsys.readouterr().err

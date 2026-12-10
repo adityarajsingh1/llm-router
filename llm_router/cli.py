@@ -11,6 +11,7 @@ from dataclasses import asdict
 from llm_router import __version__
 from llm_router.catalog import TASKS, CatalogError, load_catalog
 from llm_router.dataset import DEFAULT_PATH, DatasetError, load_dataset, summarize
+from llm_router.policy import POLICIES, RouteOptions
 from llm_router.router import Classifier, Router
 from llm_router.rules import classify
 
@@ -20,7 +21,15 @@ def explain(args: argparse.Namespace) -> int:
     if not text.strip():
         print("nothing to route: the prompt is empty", file=sys.stderr)
         return 2
-    decision = Router(load_catalog(args.catalog), _classifier(args.model)).route(text, args.max_tokens)
+    options = RouteOptions(
+        policy=args.policy,
+        model=args.use_model,
+        min_quality=args.min_quality,
+        max_cost=args.max_cost,
+        allowed=args.allow or [],
+    )
+    router = Router(load_catalog(args.catalog), _classifier(args.model))
+    decision = router.route(text, args.max_tokens, options)
     if args.json:
         out = {
             "model": decision.model.name,
@@ -29,6 +38,8 @@ def explain(args: argparse.Namespace) -> int:
             "confidence": decision.classification.confidence,
             "min_quality": decision.min_quality,
             "fallback": decision.fallback,
+            "policy": decision.policy,
+            "notes": decision.notes,
             "estimated_cost": decision.estimated_cost,
             "reasons": decision.classification.reasons,
             "options": [asdict(o) for o in decision.options],
@@ -105,6 +116,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--max-tokens", type=int, help="the answer's token limit, for the cost estimate")
     p.add_argument("--json", action="store_true", help="print the decision as JSON")
     p.add_argument("--model", help="a trained router saved by `llm-router train` (default: the rules)")
+    p.add_argument("--policy", choices=list(POLICIES), help="balanced (default), quality, budget or fast")
+    p.add_argument(
+        "--use-model", metavar="NAME", help="send it to this catalog model, whatever the router thinks"
+    )
+    p.add_argument("--min-quality", type=int, metavar="1-5", help="ask for at least this quality")
+    p.add_argument("--max-cost", type=float, metavar="USD", help="the most this request may cost")
+    p.add_argument("--allow", nargs="+", metavar="NAME", help="only consider these catalog models")
     p.set_defaults(func=explain)
 
     p = sub.add_parser("dataset", help="check a labelled prompt file and count it by task and difficulty")

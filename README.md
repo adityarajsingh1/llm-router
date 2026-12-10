@@ -11,6 +11,7 @@ Early. What exists so far:
 - **A provider interface**: one async `complete()` method, so adding a provider is one small class, plus a fake provider for tests and for trying things without API keys.
 
 - **A trained router** (TF-IDF and logistic regression, on top of the rules' signals), measured against 140 hand-labelled prompts. The numbers are [below](#how-well-it-works), and they're modest.
+- **Policies** (`balanced`, `quality`, `budget`, `fast`) and per-request options: a fixed model, a minimum quality, a spending limit, or a list of allowed models.
 
 Not there yet: real providers, the proxy, and falling back to a stronger model when a cheap one fails.
 
@@ -24,6 +25,7 @@ models:
     input_cost: 0.10            # USD per million input tokens
     output_cost: 0.40           # USD per million output tokens
     context_window: 32000
+    latency_ms: 400             # optional: typical time for a request, for the "fast" policy
     quality: 2                  # 1 (weakest) to 5 (strongest), for any task not listed below
     strengths: {extraction: 3, math: 1}
 ```
@@ -60,14 +62,15 @@ llm-router explain "Design a distributed rate limiter for a production API and e
 ```text
 model: medium (about $0.00202 for ~23 input + 500 output tokens)
 task: code, difficulty 4 (confidence 0.67)
+policy: balanced
 why:
   - code: programming words: 'API'
   - also scored: reasoning (1)
   - difficulty +2: asks for depth or rigour (design a, distributed, in detail, production)
 needs quality >= 4 for code:
   small   quality 2  not good enough
-  medium  quality 4  $0.00202  <- picked
-  large   quality 5  $0.01012
+  medium  quality 4  $0.00202, ~1200 ms  <- picked
+  large   quality 5  $0.01012, ~3500 ms
 ```
 
 That's with the example catalog, so the prices are the made-up ones. It also shows the rules' limits. You could argue this request is reasoning rather than code, and it was called code on the strength of one word, "API". The confidence (the winning task's share of the evidence) says as much. Low-confidence decisions are what escalation will look at later. `--json` prints the same decision for scripts, and `-` reads the prompt from stdin.
@@ -85,6 +88,42 @@ decision.classification  # task='math', difficulty=1, with the reasons
 ```
 
 The difficulty rules are plain functions from a request's features to an adjustment and a reason, so a new rule is a few lines (see `llm_router/rules.py`). The classifier as a whole can be swapped too: `Router(catalog, classifier=...)` takes any function from features to a classification, which is how the trained router below plugs in.
+
+## Policies and per-request options
+
+A policy says how much quality to ask for, and what to minimise among the models that are good enough:
+
+| policy | quality needed | picks the |
+|---|---|---|
+| `balanced` (default) | the request's difficulty | cheapest |
+| `quality` | one level above it | cheapest |
+| `budget` | one level below it | cheapest |
+| `fast` | the request's difficulty | lowest `latency_ms` (models without one go last) |
+
+The router has a default policy (`Router(catalog, policy="budget")`), and each request can override it, along with a few other things:
+
+```python
+from llm_router.policy import RouteOptions
+
+router.route(prompt, options=RouteOptions(policy="quality"))
+router.route(prompt, options=RouteOptions(model="large"))  # skip routing, use this model
+router.route(prompt, options=RouteOptions(min_quality=4))  # ignore the difficulty guess
+router.route(prompt, options=RouteOptions(max_cost=0.001))  # USD, at the estimated tokens
+router.route(prompt, options=RouteOptions(allowed=["small", "medium"]))
+```
+
+`RouteOptions.from_mapping` builds the same thing from a dict, and rejects unknown keys, so a typo in an option is an error rather than silently ignored. The proxy will use it for options sent with a request. On the command line they're flags on `explain`. Here's what the rate limiter prompt from above gets with each one, using the example catalog:
+
+| flags | model | quality needed | estimated cost |
+|---|---|---|---|
+| none | medium | 4 | $0.00202 |
+| `--policy quality` | large | 5 | $0.01012 |
+| `--policy budget` | medium | 3 | $0.00202 |
+| `--policy fast` | medium | 4 | $0.00202 |
+| `--max-cost 0.001` | small | 4 | $0.00020 |
+| `--use-model small` | small | 4 | $0.00020 |
+
+`budget` still lands on medium here, because small's code rating (2) is below even the lowered bar. When the options can't all be met, the router gives way in a fixed order: quality first, then the spending limit. With `--max-cost 0.001`, nothing good enough is cheap enough, so it uses the strongest model under the limit. The decision says so in its notes. The latencies in the example catalog are made up, like its prices.
 
 ## The labelled prompts
 
