@@ -10,7 +10,9 @@ Early. What exists so far:
 - **A rule-based router** that works out what kind of task a request is and how hard it is, from the text alone, and picks the cheapest model good enough for it. `llm-router explain` shows every decision and the reasons for it.
 - **A provider interface**: one async `complete()` method, so adding a provider is one small class, plus a fake provider for tests and for trying things without API keys.
 
-Not there yet: real providers, the proxy, falling back to a stronger model when a cheap one fails, and any measurement of how well the routing works. The rules are a baseline I wrote by hand; I haven't measured their accuracy yet, so don't read more into them than the examples below show.
+- **A trained router** (TF-IDF and logistic regression, on top of the rules' signals), measured against 140 hand-labelled prompts. The numbers are [below](#how-well-it-works), and they're modest.
+
+Not there yet: real providers, the proxy, and falling back to a stronger model when a cheap one fails.
 
 ## The catalog
 
@@ -82,7 +84,7 @@ decision.model.name  # 'small'
 decision.classification  # task='math', difficulty=1, with the reasons
 ```
 
-The difficulty rules are plain functions from a request's features to an adjustment and a reason, so a new rule is a few lines (see `llm_router/rules.py`). The classifier as a whole can be swapped too: `Router(catalog, classifier=...)` takes any function from features to a classification, which is where a trained one will go.
+The difficulty rules are plain functions from a request's features to an adjustment and a reason, so a new rule is a few lines (see `llm_router/rules.py`). The classifier as a whole can be swapped too: `Router(catalog, classifier=...)` takes any function from features to a classification, which is how the trained router below plugs in.
 
 ## The labelled prompts
 
@@ -105,6 +107,53 @@ all          22  34  38  27  19    140
 ```
 
 It checks the file too, and lists every problem with its line number. The labels are one person's judgement, which is the dataset's weakest point. [docs/dataset.md](docs/dataset.md) explains how I chose each task and difficulty and how to add prompts. More prompts from other people are the most useful contribution right now.
+
+## How well it works
+
+`llm-router evaluate` checks each router's guesses against the labelled prompts. The rules have nothing to train, so they're measured on all 140. The trained router is cross-validated: trained on four fifths of the prompts and tested on the fifth it hasn't seen, so every prompt gets tested once, repeated with 3 different shuffles (420 held-out guesses).
+
+```bash
+pip install -e ".[train]"
+llm-router evaluate --cv --confusion
+```
+
+| | rules | trained (cross-validated) |
+|---|---|---|
+| task accuracy | 81.4% | 83.1% |
+| difficulty exactly right | 27.9% | 43.3% |
+| difficulty within one level | 70.0% | 96.4% |
+| difficulty too low | 65.0% | 26.9% |
+| difficulty too high | 7.1% | 29.8% |
+| mean difficulty error | 1.12 | 0.61 |
+
+What I take from it:
+
+- **The rules underestimate difficulty badly.** Two times in three they guess too low, which is the expensive mistake: it sends the request to a model that may not be good enough. The trained router's errors are balanced between too low and too high, and nearly always within one level.
+- **Task accuracy is close.** The trained router is only 1.7 points ahead. It needs the rules' signals to get there. In an experiment with words alone, it scored about 74% on task, below the rules.
+- **Maths is the weak spot for both.** Word problems with no symbols ("A bag has 5 red and 7 blue marbles...") get called chat. Extraction is next: "classify these tickets" and "tag this headline" look like other tasks.
+
+Here's the trained router's confusion matrix. Rows are the labels, columns the guesses, and counts are over the 3 shuffles, so each row adds up to 60.
+
+| actual \ predicted | chat | code | math | reaso | writi | extra | trans |
+|---|---|---|---|---|---|---|---|
+| chat | **57** | · | · | 3 | · | · | · |
+| code | · | **54** | · | 6 | · | · | · |
+| math | 18 | · | **36** | 3 | · | 3 | · |
+| reasoning | 9 | 3 | 3 | **45** | · | · | · |
+| writing | · | 3 | · | · | **57** | · | · |
+| extraction | 6 | 6 | 5 | · | · | **43** | · |
+| translation | 3 | · | · | · | · | · | **57** |
+
+Some caveats. 140 prompts is a small dataset, so a point or two either way is noise. I wrote the prompts, the labels and the rules myself. That probably flatters the rules, since my prompts likely use the words my rules look for. More prompts from other people ([docs/dataset.md](docs/dataset.md)) would make these numbers more trustworthy than anything else would.
+
+To use the trained router:
+
+```bash
+llm-router train --out router.pkl     # about 8 seconds on a laptop
+llm-router explain "Is 91 a prime number?" --model router.pkl
+```
+
+From Python, it's `Router(catalog, classifier=TrainedClassifier.load("router.pkl"))`. The file is a pickle, so only load ones you made yourself.
 
 ## Providers
 
