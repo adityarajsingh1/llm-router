@@ -42,7 +42,8 @@ def test_falls_back_to_the_strongest_when_nothing_is_good_enough():
     cat = Catalog([spec("small", 0.1, 1), spec("medium", 1, 3)])
     d = Router(cat, fixed("math", 5)).route("hello")
     assert (d.model.name, d.fallback) == ("medium", True)
-    assert "strongest available (none good enough)" in d.explain()
+    assert "no model was good enough, so the strongest one that fits" in d.explain()
+    assert d.explain().endswith("<- fallback (see above)")
 
 
 def test_long_requests_skip_small_context_windows(catalog):

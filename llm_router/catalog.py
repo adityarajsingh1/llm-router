@@ -47,6 +47,8 @@ class ModelSpec(BaseModel):
     output_cost: float = Field(ge=0)
     context_window: int = Field(gt=0)
     max_output_tokens: int | None = Field(default=None, gt=0)
+    # typical milliseconds for a request, for the "fast" policy; leave it out if you don't know
+    latency_ms: float | None = Field(default=None, gt=0)
     quality: int = Field(ge=MIN_QUALITY, le=MAX_QUALITY)
     strengths: dict[str, int] = Field(default_factory=dict)
 
