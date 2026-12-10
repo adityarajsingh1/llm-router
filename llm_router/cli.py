@@ -52,6 +52,19 @@ def dataset(args: argparse.Namespace) -> int:
     return 0
 
 
+def evaluate_cmd(args: argparse.Namespace) -> int:
+    from llm_router.evaluate import evaluate
+    from llm_router.rules import classify
+
+    report = evaluate(classify, load_dataset(args.dataset))
+    print("rules (no training, so measured on the whole dataset)")
+    print(report.summary())
+    if args.confusion:
+        print()
+        print(report.confusion_table())
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="llm-router", description="Send each request to the cheapest model that can handle it."
@@ -71,6 +84,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "path", nargs="?", default=str(DEFAULT_PATH), help="JSONL file (default: datasets/prompts.jsonl)"
     )
     p.set_defaults(func=dataset)
+
+    p = sub.add_parser(
+        "evaluate", help="measure the router's task and difficulty guesses on labelled prompts"
+    )
+    p.add_argument(
+        "--dataset", default=str(DEFAULT_PATH), help="labelled JSONL (default: datasets/prompts.jsonl)"
+    )
+    p.add_argument("--confusion", action="store_true", help="also print the task confusion matrix")
+    p.set_defaults(func=evaluate_cmd)
 
     args = parser.parse_args(argv)
     try:
