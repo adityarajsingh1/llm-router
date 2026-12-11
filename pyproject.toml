@@ -21,6 +21,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+# the OpenAI-compatible proxy and the HTTP provider
+server = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
 # the trained router
 train = ["scikit-learn>=1.3", "numpy>=1.24", "scipy>=1.10"]
 dev = ["pytest>=8", "ruff>=0.15", "mypy>=1.10", "pre-commit>=3.5", "types-PyYAML"]

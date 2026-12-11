@@ -103,6 +103,19 @@ def train_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from llm_router.escalation import RoutedClient, build_providers
+    from llm_router.server import create_app
+
+    catalog = load_catalog(args.catalog)
+    router = Router(catalog, _classifier(args.model), policy=args.policy)
+    client = RoutedClient(router, build_providers(catalog))
+    uvicorn.run(create_app(client), host=args.host, port=args.port)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="llm-router", description="Send each request to the cheapest model that can handle it."
@@ -147,6 +160,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--dataset", default=str(DEFAULT_PATH))
     p.add_argument("--out", default="router.pkl", help="where to save it (default: router.pkl)")
     p.set_defaults(func=train_cmd)
+
+    p = sub.add_parser("serve", help="run the OpenAI-compatible proxy (needs [server])")
+    p.add_argument(
+        "--catalog", help="model catalog YAML (default: the built-in example, on the fake provider)"
+    )
+    p.add_argument("--model", help="a trained router saved by `llm-router train` (default: the rules)")
+    p.add_argument("--policy", choices=list(POLICIES), default="balanced", help="the default policy")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(func=serve)
 
     args = parser.parse_args(argv)
     try:
