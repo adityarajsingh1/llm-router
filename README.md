@@ -1,6 +1,6 @@
 # llm-router
 
-Most apps send every request to their most expensive model, even "fix the typo in this sentence". llm-router is going to sit between an app and its model providers and send each request to the cheapest model that can handle it, stepping up to a stronger model when the cheap one fails. It will speak the OpenAI API, so an existing app can switch to it by changing its base URL.
+Most apps send every request to their most expensive model, even "fix the typo in this sentence". llm-router sits between an app and its model providers and sends each request to the cheapest model that can handle it, stepping up to a stronger model when the cheap one fails. It speaks the OpenAI API, so an existing app can switch to it by changing its base URL.
 
 ## Status
 
@@ -13,7 +13,10 @@ Early. What exists so far:
 - **A trained router** (TF-IDF and logistic regression, on top of the rules' signals), measured against 140 hand-labelled prompts. The numbers are [below](#how-well-it-works), and they're modest.
 - **Policies** (`balanced`, `quality`, `budget`, `fast`) and per-request options: a fixed model, a minimum quality, a spending limit, or a list of allowed models.
 
-Not there yet: real providers, the proxy, and falling back to a stronger model when a cheap one fails.
+- **Escalation**: when the chosen model errors, refuses or answers with nothing, the next stronger model gets the request.
+- **An OpenAI-compatible proxy** (`llm-router serve`), a provider for any OpenAI-compatible API, and a small Python client.
+
+What I haven't done is run it against paid APIs and measure what it saves. Everything is tested against fake models and a mock HTTP API, and the provider sends exactly what those APIs expect, but "it works with OpenAI" is an expectation, not something I've watched happen. Real savings numbers come next.
 
 ## The catalog
 
@@ -212,7 +215,7 @@ class MyProvider:
     async def complete(self, request: ChatRequest) -> ChatResponse: ...
 ```
 
-`get_provider("my-provider", api_key=...)` creates it, and the catalog refers to it by name. A provider in another package can register itself through the `llm_router.providers` entry point instead, without changing this repo. Failures are raised as `ProviderError`, with `retryable=True` for things like timeouts and rate limits, which is what escalation to another model will key on.
+`get_provider("my-provider", api_key=...)` creates it, and the catalog refers to it by name. A provider in another package can register itself through the `llm_router.providers` entry point instead, without changing this repo. Failures are raised as `ProviderError`, with `retryable=True` for things like timeouts and rate limits, which is what escalation keys on.
 
 The fake provider echoes the last user message by default, takes a function for anything smarter, can be told to fail for chosen models, and records every request it gets:
 
@@ -226,11 +229,89 @@ fake = FakeProvider(
 )
 ```
 
+## Escalation
+
+`RoutedClient` calls the routed model and checks the answer. It moves on to the next stronger model for the task when:
+
+- the provider fails with a **retryable** error: a timeout, a rate limit (429) or a server error (5xx). Errors that would fail on any model, like a malformed request or a bad key, are raised straight away;
+- the answer is a **refusal** ("I'm sorry, but I can't help with that") or **empty**. The refusal check only looks at how the answer starts, and it's deliberately narrow, because a false alarm pays for a second call;
+- the classifier **wasn't confident** (between 0 and 0.4). Then it starts one quality level higher instead of finding out the hard way. Plain chat with no evidence for any task (confidence 0) doesn't count as doubt.
+
+It tries at most 3 models, weakest first among the stronger ones, and never one that's excluded for the request (too small a context, over the spending limit, not allowed). A request that named its own model isn't escalated. If every model refuses, the last refusal is the answer. If every model errors, you get an `EscalationError` listing each attempt. Every attempt is recorded with its cost, so a request that escalated shows what the failed tries cost as well.
+
+```python
+from llm_router import load_catalog
+from llm_router.escalation import EscalationSettings, RoutedClient, build_providers
+from llm_router.router import Router
+
+catalog = load_catalog("my-models.yaml")
+client = RoutedClient(Router(catalog), build_providers(catalog))
+result = await client.complete(messages)
+result.response.text, result.model.name, result.cost
+[(a.model, a.outcome) for a in result.attempts]  # e.g. [('small', 'refused'), ('medium', 'ok')]
+```
+
+`EscalationSettings(check=...)` replaces the answer check with your own, for example one that rejects answers that aren't valid JSON when you asked for JSON.
+
+## The proxy
+
+```bash
+pip install -e ".[server]"
+llm-router serve --catalog my-models.yaml          # http://127.0.0.1:8000/v1
+```
+
+It serves `POST /v1/chat/completions` and `GET /v1/models`, so the OpenAI SDK works with nothing changed but the base URL:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+r = client.chat.completions.create(
+    model="auto",  # or auto:quality, auto:budget, auto:fast, or a catalog model's name
+    messages=[{"role": "user", "content": "Write a Python function that reverses a string"}],
+    extra_body={"router": {"max_cost": 0.002}},  # optional: any per-request option
+)
+r.model  # the catalog model that answered
+r.model_extra["router"]  # task, difficulty, reasons, and each attempt with its cost
+```
+
+I checked that against the proxy running on the example catalog, with the official `openai` package. Errors come back in OpenAI's format, so the SDK raises its usual exceptions. A bad option is a `BadRequestError`, and a request every model failed on is a 502. The response also has an `x-router-model` header. Streaming isn't supported yet. A request with `"stream": true` gets a clear 400.
+
+Without the OpenAI SDK, `llm_router.client.RouterClient` does the same, with the router's options as plain arguments:
+
+```python
+from llm_router.client import RouterClient
+
+with RouterClient("http://127.0.0.1:8000") as router:
+    answer = router.chat("Summarise this email: ...", policy="budget")
+    answer.text, answer.model, answer.cost, answer.reasons
+```
+
+## Using real models
+
+The `openai` provider talks to any API in OpenAI's chat format: OpenAI itself, and the servers and gateways that copy it (vLLM, Ollama's `/v1`, LM Studio, OpenRouter and others). Its settings go in a `providers` section of the catalog:
+
+```yaml
+providers:
+  openai:
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY   # the name of the variable, not the key
+
+models:
+  - name: small
+    provider: openai
+    model: <the API's id for a small model>
+    input_cost: ...               # from the provider's pricing page
+    ...
+```
+
+The catalog refuses an `api_key` field, so a key can't end up committed next to the prices. For a local server that needs no key, set `api_key_env: null`. I haven't put real model names and prices in an example, because prices change, and a stale price table would quietly make the router wrong.
+
 ## Development
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,train,server]"
 pre-commit install     # optional
 pytest
 ```
