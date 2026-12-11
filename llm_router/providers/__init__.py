@@ -89,7 +89,8 @@ def register(name: str) -> Callable[[F], F]:
 
 
 def _load_builtins() -> None:
-    from llm_router.providers import fake  # noqa: F401  (registers itself)
+    # both register themselves; openai_compat only needs httpx once it's used
+    from llm_router.providers import fake, openai_compat  # noqa: F401
 
 
 def available() -> list[str]:

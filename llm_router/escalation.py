@@ -93,9 +93,14 @@ class EscalationError(RuntimeError):
 def build_providers(
     catalog: Catalog, options: Mapping[str, Mapping[str, object]] | None = None
 ) -> dict[str, Provider]:
-    """One provider instance for each provider the catalog uses, created with its options."""
+    """One provider instance for each provider the catalog uses, created with the settings from
+    the catalog's `providers` section, overridden by `options`."""
     options = options or {}
-    return {name: get_provider(name, **dict(options.get(name, {}))) for name in sorted(catalog.providers())}
+    providers = {}
+    for name in sorted(catalog.providers()):
+        settings = {**catalog.provider_options.get(name, {}), **dict(options.get(name, {}))}
+        providers[name] = get_provider(name, **settings)
+    return providers
 
 
 class RoutedClient:

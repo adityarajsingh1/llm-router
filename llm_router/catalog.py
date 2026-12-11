@@ -20,7 +20,7 @@ model is good enough for a request, so put down what you've seen your models do.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -83,8 +83,12 @@ class ModelSpec(BaseModel):
 
 
 class Catalog:
-    def __init__(self, models: Iterable[ModelSpec]) -> None:
+    def __init__(
+        self, models: Iterable[ModelSpec], provider_options: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> None:
         self.models = list(models)
+        # settings for each provider (base URLs, the name of the env var with the key), never secrets
+        self.provider_options = {name: dict(opts) for name, opts in (provider_options or {}).items()}
         if not self.models:
             raise CatalogError("the catalog has no models")
         seen: set[str] = set()
@@ -146,6 +150,19 @@ class Catalog:
 def _parse(data: Any, where: str) -> Catalog:
     if not isinstance(data, dict) or not isinstance(data.get("models"), list):
         raise CatalogError(f"{where}: expected a mapping with a 'models' list")
+    unknown = set(data) - {"models", "providers"}
+    if unknown:
+        raise CatalogError(f"{where}: unknown top-level key(s): {', '.join(sorted(unknown))}")
+    providers = data.get("providers") or {}
+    if not isinstance(providers, dict) or not all(isinstance(v, dict) for v in providers.values()):
+        raise CatalogError(f"{where}: 'providers' should map each provider name to its settings")
+    for name, opts in providers.items():
+        secret = [k for k in opts if k in ("api_key", "key", "token", "secret")]
+        if secret:
+            raise CatalogError(
+                f"{where}: providers.{name}.{secret[0]}: don't put keys in the catalog; "
+                "use api_key_env to name the environment variable that holds it"
+            )
     specs = []
     for i, raw in enumerate(data["models"]):
         label = raw.get("name", f"#{i + 1}") if isinstance(raw, dict) else f"#{i + 1}"
@@ -157,7 +174,7 @@ def _parse(data: Any, where: str) -> Catalog:
             )
             raise CatalogError(f"{where}: model {label}: {problems}") from None
     try:
-        return Catalog(specs)
+        return Catalog(specs, providers)
     except CatalogError as e:
         raise CatalogError(f"{where}: {e}") from None
 
